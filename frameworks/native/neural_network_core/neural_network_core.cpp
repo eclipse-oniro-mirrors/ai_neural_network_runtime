@@ -384,6 +384,23 @@ OH_NN_ReturnCode ScheduleModel(Compilation* compilationImpl, size_t createExecut
     compilationImpl->isNeedModelLatency = needModelLatency;
     return OH_NN_SUCCESS;
 }
+
+static std::string GetAuthModelName(const Compilation* compilation)
+{
+    bool isOnlineModel = compilation->compiler->IsOnlineModel();
+    std::string modelPath = "";
+    if (!isOnlineModel && compilation->offlineModelPath != nullptr) {
+        modelPath = compilation->offlineModelPath;
+    } else if (isOnlineModel && !compilation->compiler->GetModelPath().empty()) {
+        modelPath = compilation->compiler->GetModelPath();
+    }
+
+    if (modelPath.empty()) {
+        return "";
+    }
+    size_t slashPos = modelPath.find_last_of("/\\");
+    return (slashPos == std::string::npos) ? modelPath : modelPath.substr(slashPos + 1);
+}
 }
 
 NNRT_API OH_NN_ReturnCode OH_NNDevice_GetAllDevicesID(const size_t **allDevicesID, uint32_t *deviceCount)
@@ -855,7 +872,7 @@ OH_NN_ReturnCode CheckExceedRamLimit(Compilation* compilation, bool& isExceedRam
     return OH_NN_SUCCESS;
 }
 
-OH_NN_ReturnCode AuthenticateModel(Compilation* compilation, bool &isExceedRamLimit)
+OH_NN_ReturnCode AuthenticateModel(Compilation* compilation, bool &isExceedRamLimit, int32_t& hasPermission)
 {
     OH_NN_ReturnCode retCode = CheckExceedRamLimit(compilation, isExceedRamLimit);
     if (retCode != OH_NN_SUCCESS) {
@@ -865,6 +882,7 @@ OH_NN_ReturnCode AuthenticateModel(Compilation* compilation, bool &isExceedRamLi
 
     if (!isExceedRamLimit) {
         LOGD("Model accupy memory less then limit, no need authenticating");
+        hasPermission = 1;
         return OH_NN_SUCCESS; // If model ram is less than max limit, no need authenticating.
     }
 
@@ -896,16 +914,19 @@ OH_NN_ReturnCode AuthenticateModel(Compilation* compilation, bool &isExceedRamLi
         return OH_NN_INVALID_PARAMETER;
     }
 
-    ret = nnrtService.Authentication();
+    std::string modelName = GetAuthModelName(compilation);
+    int32_t hasPermissionRet = 0;
+    ret = nnrtService.Authentication(modelName.c_str(), compilation->modelSize, &hasPermissionRet);
     if (ret != static_cast<int>(OH_NN_SUCCESS)) {
         LOGE("Authentication failed, input model cannot run by npu.");
         return static_cast<OH_NN_ReturnCode>(ret);
     }
+    hasPermission = hasPermissionRet;
 
     return OH_NN_SUCCESS;
 }
 
-OH_NN_ReturnCode Authentication(Compilation** compilation, bool &isExceedRamLimit)
+OH_NN_ReturnCode Authentication(Compilation** compilation, bool &isExceedRamLimit, int32_t& hasPermission)
 {
     if (compilation == nullptr) {
         LOGE("Authentication failed, compilation is nullptr.");
@@ -918,13 +939,14 @@ OH_NN_ReturnCode Authentication(Compilation** compilation, bool &isExceedRamLimi
         return OH_NN_INVALID_PARAMETER;
     }
 
+    hasPermission = 0;
     const NNRtServiceApi& nnrtService = NNRtServiceApi::GetInstance();
     if (!nnrtService.IsServiceAvaliable()) {
         LOGW("Authentication failed, fail to get nnrt service, skip Authentication.");
         return OH_NN_SUCCESS;
     }
 
-    OH_NN_ReturnCode ret = AuthenticateModel(compilationImpl, isExceedRamLimit);
+    OH_NN_ReturnCode ret = AuthenticateModel(compilationImpl, isExceedRamLimit, hasPermission);
     if (ret != OH_NN_SUCCESS) {
         LOGE("Authentication failed, fail to authenticate model.");
         return ret;
@@ -985,7 +1007,8 @@ NNRT_API OH_NN_ReturnCode OH_NNCompilation_Build(OH_NNCompilation *compilation)
     }
 
     bool isExceedRamLimit = false;
-    ret = Authentication(&compilationImpl, isExceedRamLimit);
+    int32_t hasPermission = 0;
+    ret = Authentication(&compilationImpl, isExceedRamLimit, hasPermission);
     if (ret != OH_NN_SUCCESS) {
         LOGE("OH_NNCompilation_Build failed, fail to create compiler.");
         return ret;
@@ -1009,6 +1032,10 @@ NNRT_API OH_NN_ReturnCode OH_NNCompilation_Build(OH_NNCompilation *compilation)
     }
 
     configs["isExceedRamLimit"] = configContents;
+
+    // 1代表有权限, 0代表无权限
+    char hasPermissionChar = (hasPermission != 0) ? '1' : '0';
+    configs.emplace("hasPermission", std::vector<char>{hasPermissionChar});
     compilationImpl->compiler->SetExtensionConfig(configs);
 
     bool isBuild = compilationImpl->compiler->IsBuild();

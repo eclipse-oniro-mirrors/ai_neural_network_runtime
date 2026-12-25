@@ -30,7 +30,7 @@ public:
     int (*SetModelID)(uint32_t hiaimodelID, size_t nnrtModelID) = nullptr;
     int (*IsSupportAuthentication)(bool* supportStat) = nullptr;
     int (*IsSupportScheduling)(bool* supportStat) = nullptr;
-    int (*Authentication)() = nullptr;
+    int (*Authentication)(const char* modelName, size_t modelSize, int32_t* hasPermission) = nullptr;
     int (*Scheduling)(SchedulingInfo& schedulingInfo, size_t createExecutorLatency) = nullptr;
     int (*UpdateModelLatency)(uint32_t hiaiModelId, int modelLatency) = nullptr;
     int (*Unload)(uint32_t hiaiModelId) = nullptr;
